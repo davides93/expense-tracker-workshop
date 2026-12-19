@@ -6,7 +6,8 @@ jest.mock('pg', () => {
     end: jest.fn()
   };
   return {
-    Pool: jest.fn(() => mockPool)
+    Pool: jest.fn(() => mockPool),
+    types: { builtins: { DATE: 1082 }, getTypeParser: jest.fn(), setTypeParser: jest.fn() }
   };
 });
 
@@ -25,8 +26,7 @@ describe('Database Configuration', () => {
       require('../config/database');
 
       expect(Pool).toHaveBeenCalledWith({
-        connectionString: expect.any(String),
-        ssl: expect.any(Boolean)
+        connectionString: expect.any(String)
       });
     });
 
@@ -37,8 +37,7 @@ describe('Database Configuration', () => {
       require('../config/database');
 
       expect(Pool).toHaveBeenCalledWith({
-        connectionString: 'postgresql://test:test@testhost:5432/testdb',
-        ssl: expect.any(Boolean)
+        connectionString: 'postgresql://test:test@testhost:5432/testdb'
       });
       
       delete process.env.DATABASE_URL;
@@ -50,36 +49,21 @@ describe('Database Configuration', () => {
       require('../config/database');
 
       expect(Pool).toHaveBeenCalledWith({
-        connectionString: 'postgresql://postgres:postgres@localhost:5432/expense_tracker',
-        ssl: expect.any(Boolean)
+        connectionString: 'postgresql://postgres:postgres@localhost:5432/expense_tracker'
       });
     });
 
-    it('should enable SSL in production environment', () => {
-      process.env.NODE_ENV = 'production';
-      
-      require('../config/database');
-
-      expect(Pool).toHaveBeenCalledWith({
-        connectionString: expect.any(String),
-        ssl: { rejectUnauthorized: false }
-      });
-      
-      delete process.env.NODE_ENV;
+    it('preserves the SSL settings supplied in the database URL', () => {
+      const connectionString = 'postgresql://test:test@testhost:5432/testdb?sslmode=verify-full';
+      process.env.DATABASE_URL = connectionString;
+      try {
+        require('../config/database');
+        expect(Pool).toHaveBeenCalledWith({ connectionString });
+      } finally {
+        delete process.env.DATABASE_URL;
+      }
     });
 
-    it('should disable SSL in non-production environment', () => {
-      process.env.NODE_ENV = 'development';
-      
-      require('../config/database');
-
-      expect(Pool).toHaveBeenCalledWith({
-        connectionString: expect.any(String),
-        ssl: false
-      });
-      
-      delete process.env.NODE_ENV;
-    });
   });
 
   describe('Database Methods', () => {

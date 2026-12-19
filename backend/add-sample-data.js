@@ -136,12 +136,17 @@ const addSampleData = async () => {
 
     console.log(`✅ Added ${sampleBudgets.length} sample budgets`);
     console.log('\n🎉 Sample data setup completed successfully!');
-    process.exit(0);
 
   } catch (error) {
     console.error('❌ Error adding sample data:', error);
-    process.exit(1);
+    throw error;
   }
 };
 
-addSampleData();
+module.exports = { addSampleData };
+
+if (require.main === module) {
+  addSampleData()
+    .catch(() => { process.exitCode = 1; })
+    .finally(() => db.pool.end());
+}

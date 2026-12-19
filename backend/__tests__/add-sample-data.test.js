@@ -8,22 +8,19 @@ const db = require('../config/database');
 describe('Add Sample Data Script', () => {
   let consoleLogSpy;
   let consoleErrorSpy;
-  let processExitSpy;
 
   beforeEach(() => {
     jest.clearAllMocks();
     consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
     consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation();
     
     // Clear module cache to ensure fresh requires
-    jest.resetModules();
+
   });
 
   afterEach(() => {
     consoleLogSpy.mockRestore();
     consoleErrorSpy.mockRestore();
-    processExitSpy.mockRestore();
   });
 
   describe('addSampleData function', () => {
@@ -43,10 +40,8 @@ describe('Add Sample Data Script', () => {
         })
         .mockResolvedValue({ rows: [{ id: 1 }] }); // successful inserts
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(consoleLogSpy).toHaveBeenCalledWith('🎯 Adding sample expense data...');
       expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining('Added'));
@@ -58,10 +53,8 @@ describe('Add Sample Data Script', () => {
       // Mock existing expenses
       db.query.mockResolvedValueOnce({ rows: [{ count: '10' }] });
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(consoleLogSpy).toHaveBeenCalledWith('✅ Sample data already exists');
     });
@@ -72,10 +65,8 @@ describe('Add Sample Data Script', () => {
         .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // no existing expenses
         .mockResolvedValueOnce({ rows: [] }); // no categories
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(consoleLogSpy).toHaveBeenCalledWith('❌ No categories found. Run setup-db.js first.');
     });
@@ -92,10 +83,8 @@ describe('Add Sample Data Script', () => {
         })
         .mockResolvedValue({ rows: [{ id: 1 }] });
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       // Verify that inserts were called with correct category IDs
       expect(db.query).toHaveBeenCalledWith(
@@ -106,15 +95,12 @@ describe('Add Sample Data Script', () => {
 
     it('should handle database errors gracefully', async () => {
       const error = new Error('Database connection failed');
-      db.query.mockRejectedValue(error);
+      db.query.mockRejectedValueOnce(error);
 
-      require('../add-sample-data');
+      await expect(require('../add-sample-data').addSampleData()).rejects.toThrow(error);
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(consoleErrorSpy).toHaveBeenCalledWith('❌ Error adding sample data:', error);
-      expect(processExitSpy).toHaveBeenCalledWith(1);
     });
 
     it('should add both expenses and budgets', async () => {
@@ -131,10 +117,8 @@ describe('Add Sample Data Script', () => {
         })
         .mockResolvedValue({ rows: [{ id: 1 }] });
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       // Should insert expenses and budgets
       expect(db.query).toHaveBeenCalledWith(
@@ -155,12 +139,10 @@ describe('Add Sample Data Script', () => {
         })
         .mockResolvedValue({ rows: [{ id: 1 }] });
 
-      require('../add-sample-data');
+      await require('../add-sample-data').addSampleData();
       
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(consoleLogSpy).toHaveBeenCalledWith('🎉 Sample data added successfully!');
+      expect(consoleLogSpy).toHaveBeenCalledWith('\n🎉 Sample data setup completed successfully!');
     });
   });
 });

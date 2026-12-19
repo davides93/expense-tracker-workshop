@@ -1,4 +1,4 @@
-import axios from 'axios';
+let axios;
 
 // Mock axios
 jest.mock('axios');
@@ -7,6 +7,9 @@ describe('API Utilities', () => {
   let mockAxiosInstance;
 
   beforeEach(() => {
+    jest.resetModules();
+    const module = require('axios');
+    axios = module.default ?? module;
     jest.clearAllMocks();
     
     // Create a mock axios instance
@@ -21,15 +24,10 @@ describe('API Utilities', () => {
     axios.create.mockReturnValue(mockAxiosInstance);
   });
 
-  afterEach(() => {
-    jest.resetModules();
-  });
 
   describe('API Functions', () => {
     it('should export all required API functions', () => {
-      // Reset modules and require the API module fresh
-      jest.resetModules();
-      const api = require('../utils/api');
+        const api = require('../utils/api');
       
       expect(typeof api.fetchExpenses).toBe('function');
       expect(typeof api.createExpense).toBe('function');
@@ -59,7 +57,6 @@ describe('API Utilities', () => {
       process.env.REACT_APP_API_URL = 'http://localhost:3001/api';
 
       // Clear module cache and re-require to test environment variable
-      jest.resetModules();
       axios.create.mockReturnValue(mockAxiosInstance);
 
       require('../utils/api');
@@ -85,7 +82,7 @@ describe('API Utilities', () => {
       const result = await fetchExpenses();
 
       expect(result).toEqual(mockResponse.data);
-      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/expenses', { params: {} });
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/expenses', { params: {}, signal: undefined });
     });
 
     it('should create expense', async () => {
@@ -157,7 +154,7 @@ describe('API Utilities', () => {
       const result = await fetchBudgets();
 
       expect(result).toEqual(mockResponse.data);
-      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/budgets');
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/budgets', { signal: undefined });
     });
 
     it('should create budget', async () => {
@@ -193,7 +190,7 @@ describe('API Utilities', () => {
       const result = await fetchMonthlyStats();
 
       expect(result).toEqual(mockResponse.data);
-      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/stats/monthly');
+      expect(mockAxiosInstance.get).toHaveBeenCalledWith('/stats/monthly', { signal: undefined });
     });
   });
 

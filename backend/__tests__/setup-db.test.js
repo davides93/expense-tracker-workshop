@@ -1,128 +1,40 @@
-// Mock the database module
 jest.mock('../config/database', () => ({
-  query: jest.fn()
+  pool: { connect: jest.fn() },
 }));
 
-const db = require('../config/database');
+const { pool } = require('../config/database');
+const { createTables } = require('../setup-db');
 
-describe('Database Setup Script', () => {
-  let consoleLogSpy;
-  let consoleErrorSpy;
-  let processExitSpy;
+let client;
+beforeEach(() => {
+  client = { query: jest.fn(), release: jest.fn() };
+  pool.connect.mockResolvedValue(client);
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+});
+afterEach(() => jest.restoreAllMocks());
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
-    consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation();
-    
-    // Clear module cache to ensure fresh requires
-    jest.resetModules();
-  });
+it.each(['0', '5'])('initializes tables and indices in one transaction with %s existing categories', async count => {
+  client.query.mockImplementation(async query => ({
+    rows: query.startsWith('SELECT COUNT(*)') ? [{ count }] : [],
+  }));
+  await createTables();
+  const statements = client.query.mock.calls.map(([query]) => query.trim());
+  expect(statements[0]).toBe('BEGIN');
+  expect(statements[1]).toContain('pg_advisory_xact_lock');
+  for (const table of ['users', 'categories', 'expenses', 'budgets', 'recurring_expenses']) {
+    expect(statements).toEqual(expect.arrayContaining([
+      expect.stringContaining('CREATE TABLE IF NOT EXISTS ' + table),
+    ]));
+  }
+  expect(statements.some(query => query.startsWith('INSERT INTO categories'))).toBe(count === '0');
+  expect(statements.some(query => query.startsWith('CREATE INDEX IF NOT EXISTS'))).toBe(true);
+  expect(statements.at(-1)).toBe('COMMIT');
+  expect(client.release).toHaveBeenCalledTimes(1);
+});
 
-  afterEach(() => {
-    consoleLogSpy.mockRestore();
-    consoleErrorSpy.mockRestore();
-    processExitSpy.mockRestore();
-  });
-
-  describe('createTables function', () => {
-    it('should create all required tables successfully', async () => {
-      // Mock successful queries for all table creation steps
-      db.query.mockResolvedValue({ rows: [] });
-
-      const setupDb = require('../setup-db');
-      
-      // Wait a bit for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleLogSpy).toHaveBeenCalledWith('🔨 Creating expense tracker database tables...');
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Users table created');
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Categories table created');
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Expenses table created');
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Budgets table created');
-    });
-
-    it('should check for existing categories before inserting defaults', async () => {
-      // Mock no existing categories, then successful inserts
-      db.query
-        .mockResolvedValueOnce({ rows: [] }) // users table
-        .mockResolvedValueOnce({ rows: [] }) // categories table
-        .mockResolvedValueOnce({ rows: [] }) // expenses table
-        .mockResolvedValueOnce({ rows: [] }) // budgets table
-        .mockResolvedValueOnce({ rows: [] }) // recurring_expenses table
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // check existing categories
-        .mockResolvedValueOnce({ rows: [] }) // insert default categories
-        .mockResolvedValueOnce({ rows: [] }) // create indexes
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] });
-
-      require('../setup-db');
-      
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Default categories inserted');
-    });
-
-    it('should skip inserting default categories if they already exist', async () => {
-      // Mock existing categories
-      db.query
-        .mockResolvedValueOnce({ rows: [] }) // users table
-        .mockResolvedValueOnce({ rows: [] }) // categories table
-        .mockResolvedValueOnce({ rows: [] }) // expenses table
-        .mockResolvedValueOnce({ rows: [] }) // budgets table
-        .mockResolvedValueOnce({ rows: [] }) // recurring_expenses table
-        .mockResolvedValueOnce({ rows: [{ count: '5' }] }) // check existing categories
-        .mockResolvedValueOnce({ rows: [] }) // create indexes
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [] });
-
-      require('../setup-db');
-      
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Default categories already exist');
-    });
-
-    it('should create database indexes', async () => {
-      db.query.mockResolvedValue({ rows: [] });
-
-      require('../setup-db');
-      
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleLogSpy).toHaveBeenCalledWith('✅ Indexes created');
-    });
-
-    it('should handle database errors gracefully', async () => {
-      const error = new Error('Database error');
-      db.query.mockRejectedValue(error);
-
-      require('../setup-db');
-      
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleErrorSpy).toHaveBeenCalledWith('❌ Error creating tables:', error);
-      expect(processExitSpy).toHaveBeenCalledWith(1);
-    });
-
-    it('should log completion message on success', async () => {
-      db.query.mockResolvedValue({ rows: [] });
-
-      require('../setup-db');
-      
-      // Wait for async operations
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      expect(consoleLogSpy).toHaveBeenCalledWith('🎉 Database setup completed successfully!');
-    });
-  });
+it('rolls back and releases the client when schema creation fails', async () => {
+  client.query.mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(new Error('Unavailable'));
+  await expect(createTables()).rejects.toThrow('Unavailable');
+  expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
+  expect(client.release).toHaveBeenCalledTimes(1);
 });

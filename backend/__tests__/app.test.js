@@ -87,7 +87,8 @@ describe('Express App', () => {
     it('should handle CORS properly', async () => {
       const response = await request(app)
         .options('/health')
-        .expect(204);
+        .set('Origin', 'http://localhost:3000')
+        .expect(200);
 
       expect(response.headers).toHaveProperty('access-control-allow-origin');
     });
@@ -107,66 +108,22 @@ describe('Express App', () => {
   });
 
   describe('Error Handling Middleware', () => {
-    it('should handle errors in development environment', async () => {
-      const originalEnv = process.env.NODE_ENV;
-      process.env.NODE_ENV = 'development';
-
-      // Mock a route that throws an error
-      const express = require('express');
-      const testApp = express();
-      testApp.use(express.json());
-      testApp.get('/test-error', () => {
-        throw new Error('Test error message');
-      });
-      
-      // Add the same error handling middleware from index.js
-      testApp.use((err, req, res, next) => {
-        console.error(err.stack);
-        res.status(500).json({ 
-          error: 'Something went wrong!',
-          message: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error'
-        });
-      });
-
-      const response = await request(testApp)
-        .get('/test-error')
-        .expect(500);
-
-      expect(response.body).toHaveProperty('error', 'Something went wrong!');
-      expect(response.body).toHaveProperty('message', 'Test error message');
-
-      process.env.NODE_ENV = originalEnv;
+    it.each(['production', 'development'])('handles malformed JSON in %s', async nodeEnv => {
+      const previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = nodeEnv;
+      try {
+        const { body } = await request(app).post('/api/expenses')
+          .set('Content-Type', 'application/json').send('{').expect(400);
+        if (nodeEnv === 'production') expect(body.error).toBe('Internal server error');
+        else expect(body.error).toMatch(/JSON/);
+      } finally {
+        process.env.NODE_ENV = previous;
+      }
     });
 
-    it('should handle errors in production environment', async () => {
-      const originalEnv = process.env.NODE_ENV;
-      process.env.NODE_ENV = 'production';
-
-      // Mock a route that throws an error
-      const express = require('express');
-      const testApp = express();
-      testApp.use(express.json());
-      testApp.get('/test-error', () => {
-        throw new Error('Test error message');
-      });
-      
-      // Add the same error handling middleware from index.js
-      testApp.use((err, req, res, next) => {
-        console.error(err.stack);
-        res.status(500).json({ 
-          error: 'Something went wrong!',
-          message: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error'
-        });
-      });
-
-      const response = await request(testApp)
-        .get('/test-error')
-        .expect(500);
-
-      expect(response.body).toHaveProperty('error', 'Something went wrong!');
-      expect(response.body).toHaveProperty('message', 'Internal server error');
-
-      process.env.NODE_ENV = originalEnv;
+    it('serves JSON for missing APIs', async () => {
+      await request(app).get('/api/missing').expect(404, { error: 'Route not found' });
     });
   });
+
 });

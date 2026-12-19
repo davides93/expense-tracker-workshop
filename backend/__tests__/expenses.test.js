@@ -55,7 +55,7 @@ describe('Expense Routes', () => {
 
       expect(db.query).toHaveBeenCalledWith(
         expect.stringContaining('AND e.category_id = $1'),
-        expect.arrayContaining(['1', 50, 0])
+        expect.arrayContaining(['1', 51, 0])
       );
     });
 
@@ -68,7 +68,7 @@ describe('Expense Routes', () => {
 
       expect(db.query).toHaveBeenCalledWith(
         expect.stringContaining('AND e.expense_date >= $1'),
-        expect.arrayContaining(['2023-01-01', '2023-12-31', 50, 0])
+        expect.arrayContaining(['2023-01-01', '2023-12-31', 51, 0])
       );
     });
 
@@ -81,7 +81,7 @@ describe('Expense Routes', () => {
 
       expect(db.query).toHaveBeenCalledWith(
         expect.stringContaining('LIMIT $1 OFFSET $2'),
-        expect.arrayContaining([10, 20])
+        expect.arrayContaining([11, 20])
       );
     });
 
@@ -132,7 +132,7 @@ describe('Expense Routes', () => {
         .send(invalidExpense)
         .expect(400);
 
-      expect(response.body).toHaveProperty('error', 'Amount and expense_date are required');
+      expect(response.body).toHaveProperty('error', 'Amount must be between 0.01 and 99999999.99');
     });
 
     it('should use default currency when not provided', async () => {
@@ -151,7 +151,7 @@ describe('Expense Routes', () => {
 
       expect(db.query).toHaveBeenCalledWith(
         expect.any(String),
-        expect.arrayContaining([25.50, 'EUR', 'Coffee', '2023-12-01', undefined, undefined])
+        expect.arrayContaining([25.50, 'EUR', 'Coffee', '2023-12-01', null, null])
       );
     });
 
@@ -198,7 +198,7 @@ describe('Expense Routes', () => {
 
       const response = await request(app)
         .put('/api/expenses/999')
-        .send({ amount: 30.00 })
+        .send({ amount: 30.00, expense_date: '2023-12-01' })
         .expect(404);
 
       expect(response.body).toHaveProperty('error', 'Expense not found');
@@ -209,7 +209,7 @@ describe('Expense Routes', () => {
 
       const response = await request(app)
         .put('/api/expenses/1')
-        .send({ amount: 30.00 })
+        .send({ amount: 30.00, expense_date: '2023-12-01' })
         .expect(500);
 
       expect(response.body).toHaveProperty('error', 'Failed to update expense');
@@ -246,5 +246,54 @@ describe('Expense Routes', () => {
 
       expect(response.body).toHaveProperty('error', 'Failed to delete expense');
     });
+  });
+});
+describe('Expense input boundaries', () => {
+  const valid = { amount: 25.50, expense_date: '2025-01-01', description: 'Lunch' };
+  beforeEach(() => jest.resetAllMocks());
+
+  it.each([
+    [{ amount: true }, 'Amount must be between 0.01 and 99999999.99'],
+    [{ amount: 'no' }, 'Amount must be between 0.01 and 99999999.99'],
+    [{ amount: 100000000 }, 'Amount must be between 0.01 and 99999999.99'],
+    [{ amount: 0 }, 'Amount must be between 0.01 and 99999999.99'],
+    [{ expense_date: '2025-02-31' }, 'A valid expense_date (YYYY-MM-DD) is required'],
+    [{ currency: 'eur' }, 'Currency must be a three-letter code'],
+    [{ currency: 42 }, 'Currency must be a three-letter code'],
+    [{ description: 42 }, 'Description must be text'],
+    [{ category_id: 0 }, 'Invalid category ID'],
+    [{ receipt_url: 'ftp://example.test/a' }, 'Receipt URL must be a valid HTTP or HTTPS URL'],
+    [{ receipt_url: 'https://' }, 'Receipt URL must be a valid HTTP or HTTPS URL'],
+    [{ receipt_url: 'https://example.test/' + 'a'.repeat(500) }, 'Receipt URL must be a valid HTTP or HTTPS URL'],
+  ])('rejects invalid input %j before querying', async (patch, error) => {
+    await request(app).post('/api/expenses').send({ ...valid, ...patch }).expect(400, { error });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '?category_id=bad',
+    '?start_date=2025-02-31',
+    '?end_date=2025-02-31',
+    '?start_date=2025-02-01&end_date=2025-01-01',
+  ])('rejects invalid filters %s', async query => {
+    await request(app).get('/api/expenses' + query).expect(400);
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it('accepts HTTPS receipts and handles foreign key errors', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ id: 1 }] })
+      .mockRejectedValue(Object.assign(new Error('Missing category'), { code: '23503' }));
+    await request(app).post('/api/expenses')
+      .send({ ...valid, receipt_url: 'https://example.test/lunch' }).expect(201);
+    await request(app).post('/api/expenses').send({ ...valid, category_id: 44 }).expect(400);
+    await request(app).put('/api/expenses/1').send({ ...valid, category_id: 44 }).expect(400);
+    await request(app).delete('/api/expenses/no').expect(400);
+  });
+
+  it('bounds pagination and reports extra results', async () => {
+    db.query.mockResolvedValue({ rows: Array.from({ length: 101 }, (_, index) => ({ id: index })) });
+    const { body } = await request(app).get('/api/expenses?limit=999&offset=-1').expect(200);
+    expect(body).toMatchObject({ limit: 100, offset: 0, hasMore: true });
+    expect(body.expenses).toHaveLength(100);
   });
 });

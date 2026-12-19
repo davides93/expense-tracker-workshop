@@ -80,7 +80,7 @@ describe('Stats Routes', () => {
       
       // Check that it queries for current month stats
       expect(db.query).toHaveBeenCalledWith(
-        expect.stringContaining('DATE_TRUNC(\'month\', expense_date) = DATE_TRUNC(\'month\', CURRENT_DATE)')
+        expect.stringContaining('expense_date >= DATE_TRUNC(\'month\', CURRENT_DATE)')
       );
       
       // Check that it queries for category breakdown
@@ -90,7 +90,7 @@ describe('Stats Routes', () => {
       
       // Check that it queries for recent expenses (last 7 days)
       expect(db.query).toHaveBeenCalledWith(
-        expect.stringContaining('expense_date >= CURRENT_DATE - INTERVAL \'7 days\'')
+        expect.stringContaining('expense_date BETWEEN CURRENT_DATE - 6 AND CURRENT_DATE')
       );
       
       // Check that it queries for budget overview
@@ -160,7 +160,7 @@ describe('Stats Routes', () => {
         .expect(200);
 
       expect(db.query).toHaveBeenCalledWith(
-        expect.stringContaining('expense_date >= CURRENT_DATE - INTERVAL \'12 months\'')
+        expect.stringContaining('expense_date >= DATE_TRUNC(\'month\', CURRENT_DATE) - INTERVAL \'11 months\'')
       );
     });
 

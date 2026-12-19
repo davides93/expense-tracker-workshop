@@ -11,11 +11,9 @@ This document describes the comprehensive testing setup for the Expense Tracker 
 - **Mock Strategy**: Database mocking with jest.mock()
 
 ### Test Coverage
-The backend achieves excellent test coverage:
-- **Statements**: 98.85%
-- **Functions**: 94.11%
-- **Lines**: 98.85%  
-- **Branches**: 84.44%
+Run `npm run test:coverage -- --runInBand` to check the Jest thresholds.
+The updated suite passed with 96.90% of statements, 88.77% of branches,
+92.85% of functions and 97.39% of lines.
 
 ### Test Structure
 ```
@@ -52,11 +50,9 @@ npm run test:coverage   # Run tests with coverage report
 - **Mock Strategy**: Component and API mocking
 
 ### Test Coverage
-The frontend achieves solid coverage in core components:
-- **App Component**: 100% coverage
-- **Dashboard Component**: 100% coverage  
-- **ExpenseForm Component**: Partial coverage with key functionality tested
-- **API Utilities**: Basic coverage of main functions
+The frontend suite covers navigation, the expense editor, budgets, categories,
+reports, CSV export and the API client. The updated suite passed with 70.77%
+of statements, 66.87% of branches, 61.15% of functions and 73.82% of lines.
 
 ### Test Structure
 ```

@@ -122,9 +122,13 @@ const createTables = async () => {
   }
 };
 
-createTables()
-  .catch(error => {
-    console.error('❌ Error setting up database:', error);
-    process.exitCode = 1;
-  })
-  .finally(() => db.pool.end());
+module.exports = { createTables };
+
+if (require.main === module) {
+  createTables()
+    .catch(error => {
+      console.error('❌ Error setting up database:', error);
+      process.exitCode = 1;
+    })
+    .finally(() => db.pool.end());
+}

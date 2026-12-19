@@ -3,258 +3,123 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 import * as api from '../utils/api';
 
-// Mock the API functions
 jest.mock('../utils/api');
+jest.mock('../components/ExpenseChart', () => () => null);
 
-// Mock child components to focus on App logic
-jest.mock('../pages/Dashboard', () => {
-  return function MockDashboard({ expenses, categories, dashboardStats }) {
-    return (
-      <div data-testid="dashboard">
-        <div>Expenses: {expenses.length}</div>
-        <div>Categories: {categories.length}</div>
-        <div>Stats: {dashboardStats ? 'loaded' : 'not loaded'}</div>
-      </div>
-    );
-  };
+beforeEach(() => {
+  jest.resetAllMocks();
+  window.history.replaceState(null, '', '#dashboard');
+  window.scrollTo = jest.fn();
+  api.fetchExpenses.mockResolvedValue({ expenses: [] });
+  api.fetchCategories.mockResolvedValue([{ id: 1, name: 'Food' }]);
+  api.fetchDashboardStats.mockResolvedValue({
+    currentMonth: { total_amount: 0, total_expenses: 0 },
+    budgetOverview: [], expensesByCategory: [], recentExpenses: [],
+  });
 });
 
-jest.mock('../components/ExpenseForm', () => {
-  return function MockExpenseForm({ categories, onExpenseAdded }) {
-    return (
-      <div data-testid="expense-form">
-        <div>Categories: {categories.length}</div>
-        <button onClick={onExpenseAdded}>Add Expense</button>
-      </div>
-    );
-  };
+it('loads dashboard data and exposes each destination', async () => {
+  render(<App />);
+  expect(screen.getByText('Loading expense tracker…')).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible();
+  expect(api.fetchExpenses).toHaveBeenCalledWith({ limit: 5 });
+  expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+  for (const name of ['Transactions', 'Budgets', 'Categories', 'Reports']) {
+    expect(screen.getByRole('navigation').querySelector('a[href="#' + name.toLowerCase() + '"]')).toBeVisible();
+  }
 });
 
-describe('App Component', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+it('recovers after a failed initial request', async () => {
+  api.fetchExpenses.mockRejectedValueOnce(new Error('Offline'));
+  render(<App />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Try refreshing');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('adds an expense, refreshes the overview and clears the editor on reopening', async () => {
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Overview' });
+  fireEvent.click(screen.getByRole('button', { name: /^Add expense$/i }));
+  fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '12.50' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save expense' }));
+  await screen.findByText('Expense added.');
+  await waitFor(() => expect(api.fetchExpenses).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole('button', { name: /^Add expense$/i }));
+  expect(screen.getByLabelText(/^Amount/)).toHaveValue(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('heading', { name: 'Overview' })).toBeVisible();
+});
+
+it('refreshes current data on demand', async () => {
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Overview' });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh expense data' }));
+  await waitFor(() => expect(api.fetchDashboardStats).toHaveBeenCalledTimes(2));
+});
+
+it('records a budget through the budgets route', async () => {
+  window.history.replaceState(null, '', '#budgets');
+  api.fetchBudgets.mockResolvedValue([]);
+  api.createBudget.mockResolvedValue({ id: 8 });
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Set a budget' }));
+  fireEvent.change(screen.getByLabelText('Limit (EUR)'), { target: { value: '100' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
+  await screen.findByText('Budget added.');
+  expect(api.createBudget).toHaveBeenCalledWith(expect.objectContaining({ amount: 100, category_id: null }));
+});
+
+it('creates a category on its own route', async () => {
+  window.history.replaceState(null, '', '#categories');
+  api.createCategory.mockResolvedValue({ id: 2, name: 'Travel' });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Travel' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
+  await waitFor(() => expect(api.createCategory).toHaveBeenCalledWith(expect.objectContaining({ name: 'Travel' })));
+});
+
+it('filters and exports transactions as CSV', async () => {
+  window.history.replaceState(null, '', '#transactions');
+  api.fetchExpenses.mockResolvedValue({
+    expenses: [{ id: 1, description: 'Lunch', amount: 10, currency: 'EUR', expense_date: '2025-01-02' }],
+    total: 1, offset: 0, hasMore: false,
   });
-
-  describe('Initial Data Loading', () => {
-    it('renders loading state initially', () => {
-      // Mock API calls to never resolve
-      api.fetchExpenses.mockImplementation(() => new Promise(() => {}));
-      api.fetchCategories.mockImplementation(() => new Promise(() => {}));
-      api.fetchDashboardStats.mockImplementation(() => new Promise(() => {}));
-
-      render(<App />);
-
-      expect(screen.getByText('💰 Loading your expense tracker...')).toBeInTheDocument();
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  URL.createObjectURL = jest.fn(() => 'blob:csv');
+  URL.revokeObjectURL = jest.fn();
+  try {
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Category'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => expect(api.fetchExpenses).toHaveBeenCalledWith(
+      expect.objectContaining({ category_id: '1' }), expect.anything(),
+    ));
+    await screen.findByRole('button', { name: 'Export CSV' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(api.fetchExpenses).toHaveBeenCalledWith(expect.objectContaining({ category_id: '1', limit: 100, offset: 0 }));
+    const csv = URL.createObjectURL.mock.calls[0][0];
+    const payload = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsText(csv);
     });
+    expect(payload).toContain('Date,Description,Category,Amount,Currency');
+    expect(payload).toContain('"2025-01-02","Lunch","","10","EUR"');
+  } finally {
+    click.mockRestore();
+  }
+});
 
-    it('loads initial data successfully', async () => {
-      const mockExpenses = { expenses: [{ id: 1, amount: 100 }] };
-      const mockCategories = [{ id: 1, name: 'Food' }];
-      const mockStats = { totalExpenses: 10 };
-
-      api.fetchExpenses.mockResolvedValue(mockExpenses);
-      api.fetchCategories.mockResolvedValue(mockCategories);
-      api.fetchDashboardStats.mockResolvedValue(mockStats);
-
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      expect(screen.getByText('Expenses: 1')).toBeInTheDocument();
-      expect(screen.getByText('Categories: 1')).toBeInTheDocument();
-      expect(screen.getByText('Stats: loaded')).toBeInTheDocument();
-    });
-
-    it('handles loading error', async () => {
-      api.fetchExpenses.mockRejectedValue(new Error('API Error'));
-      api.fetchCategories.mockRejectedValue(new Error('API Error'));
-      api.fetchDashboardStats.mockRejectedValue(new Error('API Error'));
-
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByText('❌ Failed to load data. Please try again.')).toBeInTheDocument();
-      });
-
-      expect(screen.getByText('Try Again')).toBeInTheDocument();
-    });
-
-    it('retries loading data when try again is clicked', async () => {
-      // First calls fail
-      api.fetchExpenses.mockRejectedValueOnce(new Error('API Error'));
-      api.fetchCategories.mockRejectedValueOnce(new Error('API Error'));
-      api.fetchDashboardStats.mockRejectedValueOnce(new Error('API Error'));
-
-      // Second calls succeed
-      api.fetchExpenses.mockResolvedValue({ expenses: [] });
-      api.fetchCategories.mockResolvedValue([]);
-      api.fetchDashboardStats.mockResolvedValue({});
-
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByText('Try Again')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('Try Again'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Navigation', () => {
-    beforeEach(async () => {
-      api.fetchExpenses.mockResolvedValue({ expenses: [] });
-      api.fetchCategories.mockResolvedValue([]);
-      api.fetchDashboardStats.mockResolvedValue({});
-    });
-
-    it('renders header and navigation', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByText('💰 Expense Tracker')).toBeInTheDocument();
-      });
-
-      expect(screen.getByText('Modern Financial Management Made Simple')).toBeInTheDocument();
-      expect(screen.getByText('📊 Dashboard')).toBeInTheDocument();
-      expect(screen.getByText('➕ Add Expense')).toBeInTheDocument();
-      expect(screen.getByText('🔄 Refresh')).toBeInTheDocument();
-    });
-
-    it('starts with dashboard view', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      expect(screen.queryByTestId('expense-form')).not.toBeInTheDocument();
-    });
-
-    it('switches to add expense view when button clicked', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('➕ Add Expense'));
-
-      expect(screen.getByTestId('expense-form')).toBeInTheDocument();
-      expect(screen.queryByTestId('dashboard')).not.toBeInTheDocument();
-    });
-
-    it('switches back to dashboard view when dashboard button clicked', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      // Switch to add expense
-      fireEvent.click(screen.getByText('➕ Add Expense'));
-      expect(screen.getByTestId('expense-form')).toBeInTheDocument();
-
-      // Switch back to dashboard
-      fireEvent.click(screen.getByText('📊 Dashboard'));
-      expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      expect(screen.queryByTestId('expense-form')).not.toBeInTheDocument();
-    });
-
-    it('refreshes data when refresh button clicked', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      // Clear previous calls
-      jest.clearAllMocks();
-
-      fireEvent.click(screen.getByText('🔄 Refresh'));
-
-      expect(api.fetchExpenses).toHaveBeenCalled();
-      expect(api.fetchCategories).toHaveBeenCalled();
-      expect(api.fetchDashboardStats).toHaveBeenCalled();
-    });
-  });
-
-  describe('Expense Management', () => {
-    beforeEach(async () => {
-      api.fetchExpenses.mockResolvedValue({ expenses: [] });
-      api.fetchCategories.mockResolvedValue([]);
-      api.fetchDashboardStats.mockResolvedValue({});
-    });
-
-    it('handles expense added callback', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      // Switch to add expense form
-      fireEvent.click(screen.getByText('➕ Add Expense'));
-      expect(screen.getByTestId('expense-form')).toBeInTheDocument();
-
-      // Clear previous API calls
-      jest.clearAllMocks();
-
-      // Simulate adding an expense
-      fireEvent.click(screen.getByText('Add Expense'));
-
-      // Should refresh data and return to dashboard
-      await waitFor(() => {
-        expect(api.fetchExpenses).toHaveBeenCalled();
-        expect(api.fetchCategories).toHaveBeenCalled();
-        expect(api.fetchDashboardStats).toHaveBeenCalled();
-      });
-
-      expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      expect(screen.queryByTestId('expense-form')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Button States', () => {
-    beforeEach(async () => {
-      api.fetchExpenses.mockResolvedValue({ expenses: [] });
-      api.fetchCategories.mockResolvedValue([]);
-      api.fetchDashboardStats.mockResolvedValue({});
-    });
-
-    it('shows correct active state for dashboard button', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      const dashboardButton = screen.getByText('📊 Dashboard');
-      const addExpenseButton = screen.getByText('➕ Add Expense');
-
-      expect(dashboardButton).toHaveClass('btn-primary');
-      expect(addExpenseButton).toHaveClass('btn-success');
-    });
-
-    it('shows correct active state for add expense button', async () => {
-      render(<App />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('dashboard')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByText('➕ Add Expense'));
-
-      const dashboardButton = screen.getByText('📊 Dashboard');
-      const addExpenseButton = screen.getByText('➕ Add Expense');
-
-      expect(dashboardButton).toHaveClass('btn-warning');
-      expect(addExpenseButton).toHaveClass('btn-primary');
-    });
-  });
+it('shows twelve months in a report', async () => {
+  window.history.replaceState(null, '', '#reports');
+  api.fetchMonthlyStats.mockResolvedValue([]);
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Monthly breakdown' })).toBeVisible();
+  expect(screen.getAllByRole('row')).toHaveLength(13);
+  expect(screen.getByRole('button', { name: 'Print report' })).toBeEnabled();
 });

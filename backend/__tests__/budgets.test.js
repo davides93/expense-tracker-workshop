@@ -79,7 +79,7 @@ describe('Budget Routes', () => {
         expect.stringContaining('LEFT JOIN categories c ON')
       );
       expect(db.query).toHaveBeenCalledWith(
-        expect.stringContaining('LEFT JOIN (')
+        expect.stringContaining('LEFT JOIN LATERAL (')
       );
     });
 
@@ -91,7 +91,7 @@ describe('Budget Routes', () => {
         .expect(200);
 
       expect(db.query).toHaveBeenCalledWith(
-        expect.stringContaining('ORDER BY b.created_at DESC')
+        expect.stringContaining('ORDER BY b.period_start DESC')
       );
     });
 
@@ -143,7 +143,7 @@ describe('Budget Routes', () => {
         .send(invalidBudget)
         .expect(400);
 
-      expect(response.body).toHaveProperty('error', 'Amount, period_start, and period_end are required');
+      expect(response.body).toHaveProperty('error', 'Enter a budget amount between 0.01 and 99999999.99');
     });
 
     it('should accept budget without category_id', async () => {
@@ -224,5 +224,50 @@ describe('Budget Routes', () => {
         [750.00, 2, '2024-01-01', '2024-01-31', 2]
       );
     });
+  });
+});
+describe('Budget mutations', () => {
+  const valid = { amount: '25.50', period_start: '2025-01-01', period_end: '2025-01-31', category_id: 2 };
+  beforeEach(() => jest.resetAllMocks());
+
+  it.each([
+    [{ period_start: '2025-02-01' }, 'Enter a valid date range'],
+    [{ period_end: '2025-02-31' }, 'Enter a valid date range'],
+    [{ category_id: 2147483648 }, 'Invalid category ID'],
+    [{ user_id: 0 }, 'Invalid user ID'],
+    [{ amount: false }, 'Enter a budget amount between 0.01 and 99999999.99'],
+    [{ amount: 'x' }, 'Enter a budget amount between 0.01 and 99999999.99'],
+    [{ amount: 100000000 }, 'Enter a budget amount between 0.01 and 99999999.99'],
+  ])('rejects invalid input %j before querying', async (changes, error) => {
+    await request(app).post('/api/budgets').send({ ...valid, ...changes }).expect(400, { error });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  it('updates and deletes a budget', async () => {
+    db.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 8, amount: '25.50' }] })
+      .mockResolvedValueOnce({ rowCount: 1 });
+    await request(app).put('/api/budgets/8').send(valid).expect(200, { id: 8, amount: '25.50' });
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining('UPDATE budgets'),
+      [25.5, 2, valid.period_start, valid.period_end, '8']);
+    await request(app).delete('/api/budgets/8').expect(204);
+  });
+
+  it('reports absent and malformed budget IDs', async () => {
+    db.query.mockResolvedValue({ rowCount: 0 });
+    await request(app).put('/api/budgets/999').send(valid).expect(404);
+    await request(app).delete('/api/budgets/999').expect(404);
+    await request(app).put('/api/budgets/no').send(valid).expect(400);
+    await request(app).delete('/api/budgets/no').expect(400);
+    await request(app).put('/api/budgets/8').send({ amount: 0 }).expect(400);
+  });
+
+  it('reports foreign keys and database errors', async () => {
+    const foreignKey = Object.assign(new Error('Bad category'), { code: '23503' });
+    db.query.mockRejectedValueOnce(foreignKey).mockRejectedValueOnce(foreignKey)
+      .mockRejectedValue(new Error('Unavailable'));
+    await request(app).post('/api/budgets').send(valid).expect(400);
+    await request(app).put('/api/budgets/8').send(valid).expect(400);
+    await request(app).put('/api/budgets/8').send({ ...valid, category_id: null }).expect(500);
+    await request(app).delete('/api/budgets/8').expect(500);
   });
 });

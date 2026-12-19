@@ -110,7 +110,7 @@ describe('Category Routes', () => {
         .send(invalidCategory)
         .expect(400);
 
-      expect(response.body).toHaveProperty('error', 'Name is required');
+      expect(response.body).toHaveProperty('error', 'Enter a category name with up to 100 characters');
     });
 
     it('should create category with minimal data', async () => {
