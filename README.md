@@ -132,3 +132,14 @@ plus an optional `category_id` (null for all categories). It returns the updated
 record and preserves its existing owner. `DELETE /api/budgets/:id` returns
 `204 No Content`. An invalid ID or payload returns `400`, and an unknown
 budget returns `404`.
+
+### Move expenses into Orizzonte
+
+In Expense Tracker, open **Reports → Export all expenses** to download
+`expenses.csv`. In the Orizzonte build that supports Expense Tracker imports,
+open **Conti → Importa storico movimenti (CSV)** and select the file and target
+account. Keep **Expense Tracker** checked in the mapping step to record
+positive expense amounts as outflows and retain the category. Review the
+preview before confirming. The importer accepts EUR rows and flags rows
+in other currencies for review. The export moves transactions and
+categories. Budgets stay in the original app.
